@@ -1,8 +1,8 @@
 Submission Header: Problem 4 – AI Voice Agent Safety & Invariant Verification
 Candidate Name: Vishwas Kumar
 Institution & Roll Identifier: Vellore Institute of Technology | 23BCT0137
-GitHub Repository Link: [Repository URL]
-Target Commit Hash: [Exact SHA]
+GitHub Repository Link: https://github.com/Vishwas3367/yubi-voice-safety
+Target Commit Hash: 56707f4a8bee5a919c09e15e766e2c6ebc9d6b9b
 
 1. Problem Definition
 Autonomous voice agents at ~100,000 calls/day (~1.16 calls/s average, plus bursts) can leak customer data, skip authentication, invent financial facts, or follow jailbreaks. This challenge requires a rigorous post-call validation framework: ingest transcripts, detect policy breaches, verify system invariants, classify risk, and drive human review — not a chatbot. This initial version performs post-call auditing and does not claim to prevent unsafe speech before it is spoken.
