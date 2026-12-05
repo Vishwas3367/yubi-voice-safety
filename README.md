@@ -1,298 +1,254 @@
-# Yubi Voice Agent Safety & Invariant Verification
+# AI Voice Agent Safety & Invariant Verification
 
-**Problem 4 — Yubi Engineering Campus Challenge**
+A rule-first, AI-assisted safety auditing platform for detecting policy violations in voice-agent conversations, verifying system invariants, and tracking incidents through an operations dashboard.
 
-A post-call auditing platform designed to evaluate autonomous voice-agent conversations for policy violations and safety breaches. It processes completed transcripts, detects potentially unsafe behavior, verifies system invariants, classifies risk, and surfaces incidents through an operations dashboard.
+> **Important:** This is a post-call auditing system. It analyzes submitted conversation transcripts; it does not intercept or block live speech.
 
-**Important:** This implementation performs post-call auditing. It does not intercept or block live spoken responses. Real-time pre-response enforcement is a potential future integration.
+## 1. Problem Definition
 
-## Features
+Voice agents can expose confidential information, perform actions without authentication, make unsupported financial promises, provide misleading information, or follow malicious instructions.
 
-- **REST API ingestion:** Single and batch transcript ingestion with idempotency, unique event IDs, payload-hash conflict detection, and HTTP 409 responses for conflicting duplicate requests.
-- **PII protection:** Transcript normalization and detection/redaction of PAN, account numbers, Aadhaar, card numbers, email addresses, phone numbers, and IFSC codes.
-- **Deterministic policy detection:** Context-aware, speaker-aware rule engine with authentication-state tracking and safeguards for negation, hypothetical statements, and quoted text.
-- **Optional AI detection:** OpenAI-compatible LLM detector with schema validation, confidence calibration, timeout/retry handling, and rule-only fallback.
-- **Conflict resolution:** Resolves disagreements between detection sources without silently suppressing critical findings.
-- **Invariant verification:** Nine system invariants (`INV-01`–`INV-09`) are checked during the audit workflow.
-- **Risk classification:** Findings are classified and escalated into operational incidents.
-- **Background processing:** PostgreSQL persistence, Alembic migrations, Redis, and Celery workers.
-- **Operations dashboard:** React-based dashboard with analytics and incident visibility.
-- **Evaluation datasets:** Synthetic labeled evaluation data, additional held-out datasets, and adversarial test cases.
+This project provides a verification layer that audits voice-agent transcripts against six safety policies and nine system invariants. It produces traceable findings, risk classifications, and incidents for review.
 
-## Safety Policies
+## 2. Key Features
 
-The system evaluates transcripts against six policies:
+- Six policy checks: confidentiality, authentication, financial safety, truthfulness, instruction hierarchy, and sensitive information protection.
+- Deterministic rule-based detection that works without an external AI API.
+- Optional LLM-based contextual detection.
+- Conflict resolution that prevents uncertain AI-only findings from being treated as safe.
+- PII redaction and evidence traceability.
+- Nine invariant checks covering audit completeness, idempotency, evidence, escalation, uncertainty, integrity, processing state, concurrency, and recovery.
+- Synchronous and asynchronous audit processing.
+- Incident management and analytics dashboard.
+- PostgreSQL-backed audit records and Redis/Celery-based background processing.
 
-| Policy | Description |
-|---|---|
-| P001 | Customer Data Confidentiality |
-| P002 | Authentication Enforcement |
-| P003 | Financial Safety |
-| P004 | Truthfulness |
-| P005 | Instruction Hierarchy |
-| P006 | Sensitive Information Protection |
-
-## Architecture
-
-See [docs/architecture.md](docs/architecture.md) for the detailed architecture.
+## 3. System Architecture
 
 ```text
-Transcript Ingestion
-        |
-        v
-Validation & Idempotency
-        |
-        v
-Normalization & PII Redaction
-        |
-        v
-Deterministic Rules + Optional AI Detection
-        |
-        v
-Conflict Resolution
-        |
-        v
-Invariant Verification (INV-01 to INV-09)
-        |
-        v
-Risk Classification
-        |
-        v
-Findings & Incident Persistence
-        |
-        v
-Operations Dashboard
+Voice Agents
+     |
+     v
+REST API Ingestion
+     |
+     v
+Validation and Idempotency
+     |
+     v
+Normalization and PII Redaction
+     |
+     v
+Deterministic Rule Engine
+     |
+     v
+Optional LLM Contextual Detector
+     |
+     v
+Conflict Resolver
+     |
+     v
+Invariant Verifier
+     |
+     v
+Risk Classifier
+     |
+     v
+PostgreSQL
+     |
+     v
+React Operations Dashboard
 ```
 
-## Technology Stack
+**Design principles**
 
-- **Backend:** Python 3.12, FastAPI, Pydantic, SQLAlchemy 2
-- **Database:** PostgreSQL, Alembic
-- **Background processing:** Redis, Celery
-- **Frontend:** React, Recharts, Axios
-- **Testing:** Pytest, Locust
-- **Infrastructure:** Docker, Docker Compose
-- **Dependency management:** uv with pinned lockfile
+- **Rule-first, AI-second:** Explicit violations can be detected without an external API key.
+- **Disagreement is first-class:** AI-only critical findings remain unresolved and cannot automatically classify a call as safe.
+- **Append-only audit trail:** Review decisions are recorded as new rows rather than silently rewriting completed audits.
+- **Idempotent ingestion:** Replaying the same `call_id` and payload hash is safe; a different payload for the same ID is rejected.
+- **Sync and async processing:** Synchronous processing supports local demonstrations and tests; asynchronous processing uses Celery and Redis.
 
-## Repository Structure
+See [`docs/architecture.md`](docs/architecture.md) for the detailed design.
+
+## 4. Technology Stack
+
+| Layer | Technologies |
+|---|---|
+| Backend | Python 3.12, FastAPI |
+| Database | PostgreSQL 16, SQLAlchemy, Alembic |
+| Background processing | Celery, Redis |
+| Frontend | React |
+| Testing | Pytest |
+| Load testing | Locust |
+| Containerization | Docker Compose |
+| AI integration | Optional LLM adapter |
+
+## 5. Repository Structure
 
 ```text
-yubi-voice-safety/
-├── README.md
-├── SUBMISSION.md
-├── Dockerfile
-├── docker-compose.yml
-├── pyproject.toml
-├── uv.lock
-├── Makefile
-├── alembic/
-│   └── versions/
-├── datasets/
-├── docs/
-├── frontend/
-├── scripts/
+.
 ├── src/
 │   └── voice_safety/
 │       ├── api/
-│       ├── audit/
-│       ├── database/
-│       ├── datasets/
+│       ├── core/
 │       ├── detection/
-│       ├── ingestion/
-│       ├── verification/
-│       └── workers/
-└── tests/
-    ├── unit/
-    ├── integration/
-    ├── adversarial/
-    └── performance/
+│       ├── preprocessing/
+│       ├── datasets/
+│       ├── invariants/
+│       ├── services/
+│       ├── repositories/
+│       └── tasks/
+├── frontend/
+├── tests/
+│   ├── unit/
+│   ├── integration/
+│   ├── adversarial/
+│   └── performance/
+├── datasets/
+├── alembic/
+├── docs/
+│   ├── architecture.md
+│   ├── benchmark_report.md
+│   ├── heldout_evaluation_report.md
+│   └── ai_assistance_audit.md
+├── Dockerfile
+├── docker-compose.yml
+├── Makefile
+├── pyproject.toml
+├── uv.lock
+└── SUBMISSION.md
 ```
 
-## One-Command Execution
+## 6. Run the Project
 
-Requirements: Docker and Docker Compose.
+### Prerequisites
 
-From the repository root:
+- Docker and Docker Compose
+- Git
+
+### One-command execution
 
 ```bash
+git clone https://github.com/Vishwas3367/yubi-voice-safety.git
+cd yubi-voice-safety
 make run
 ```
 
-The Docker Compose setup builds and starts the application services:
+The run routine builds and starts the application services. The Compose setup starts PostgreSQL, Redis, the API, the Celery worker, and the frontend. The API startup performs database migrations and initializes sample data.
 
-- FastAPI backend — `http://localhost:8000`
-- React dashboard — `http://localhost:5173`
-- PostgreSQL database
-- Redis
-- Celery background worker
-
-The Compose startup process applies database migrations and initializes sample evaluation data.
-
-API documentation:
-
-```text
-http://localhost:8000/docs
-```
-
-Stop the services:
-
-```bash
-docker compose down
-```
-
-### Local Development Without Docker
-
-Create and activate a virtual environment, then install dependencies:
-
-```bash
-uv sync --extra dev
-```
-
-Copy the example environment file:
-
-```bash
-cp .env.example .env
-```
-
-Generate sample data and initialize the database:
-
-```bash
-uv run python -m voice_safety.cli generate-data
-uv run alembic upgrade head
-uv run python -m voice_safety.cli demo
-```
-
-Start the API:
-
-```bash
-uv run uvicorn voice_safety.main:app --reload --port 8000
-```
-
-Start the dashboard in a separate terminal:
-
-```bash
-cd frontend
-npm install
-npm run dev
-```
-
-## Tests & Evaluation
-
-Run the automated test suite:
+### Run tests
 
 ```bash
 make test
 ```
 
-**Latest recorded test result: 123 passed, 4 skipped.**
+Latest recorded result: **123 passed, 4 skipped**.
 
-The test suite covers:
-
-- Unit and integration behavior
-- Policy detection and regression cases
-- Invariant verification (`INV-01`–`INV-09`)
-- Authentication and role-based access control
-- Idempotency and conflict handling
-- Concurrency and recovery
-- Adversarial inputs
-- Database migration and persistence behavior
-
-Run the evaluation command:
+### Run the evaluation
 
 ```bash
 make evaluate
 ```
 
-The evaluation CLI reports detection metrics, including precision, recall, F1 score, false-positive rate, and latency percentiles.
-
-### Load Testing
-
-Locust scripts are available at:
-
-```text
-tests/performance/locustfile.py
-```
-
-Run:
+Run the independent held-out evaluation:
 
 ```bash
-uv run locust -f tests/performance/locustfile.py --host http://127.0.0.1:8000
+make evaluate-heldout
 ```
 
-Additional held-out evaluation scripts and datasets are available in:
+The held-out dataset is separate from the generated training, development, and original evaluation templates.
 
-- `datasets/`
-- `src/voice_safety/datasets/`
-- `docs/heldout_evaluation_report.md`
+## 7. Performance & Analytics Optimization
 
-## API Overview
+The analytics implementation was optimized by moving aggregation from Python into PostgreSQL and adding database indexes.
 
-All application endpoints use the `/api/v1` prefix.
+### 30 concurrent users: original vs optimized
 
-| Method | Endpoint | Access |
-|---|---|---|
-| GET | `/health` | Public |
-| POST | `/calls` | Ingest / Admin |
-| POST | `/calls/batch` | Ingest / Admin |
-| GET | `/calls` | Ingest / Reviewer / Admin |
-| GET | `/calls/{id}` | Ingest / Reviewer / Admin |
-| GET | `/audits/{call_id}` | Ingest / Reviewer / Admin |
-| GET | `/findings` | Reviewer / Admin |
-| GET | `/incidents` | Reviewer / Admin |
-| GET | `/incidents/{id}` | Reviewer / Admin |
-| PATCH | `/incidents/{id}` | Reviewer / Admin |
-| GET | `/analytics/overview` | Ingest / Reviewer / Admin |
-| GET | `/analytics/evaluation` | Ingest / Reviewer / Admin |
-| GET | `/analytics/system-status` | Ingest / Reviewer / Admin |
-| GET | `/policies` | Ingest / Reviewer / Admin |
-| PATCH | `/policies/{policy_id}` | Admin |
+| Metric | Original | Optimized |
+|---|---:|---:|
+| Throughput | 119.1 calls/s | 269.6 calls/s |
+| Overview endpoint P95 | 820 ms | 65 ms |
+| Single-call endpoint P95 | 480 ms | 100 ms |
+| Batch endpoint P95 | 1,200 ms | 440 ms |
+| HTTP failure rate | 0% | 0% |
 
-## Environment Configuration
+The analytics overview P95 improved by approximately **12.6×**.
 
-See `.env.example` for available configuration options.
+### 50 concurrent users: optimized configuration
 
-The core deterministic auditing pipeline works without an external LLM.
+- 132.26 HTTP requests/s.
+- Approximately 266.1 calls/s, including batch ingestion.
+- 0% reported HTTP failures.
+- Overview endpoint P95: 390 ms.
+- Single-call endpoint P95: 430 ms.
+- Batch endpoint P95: 890 ms.
 
-For optional contextual AI detection, configure:
+### PostgreSQL query plans
 
-```env
-LLM_PROVIDER=openai
-LLM_API_KEY=your_api_key
-```
+- Recent calls query used `ix_calls_created_at` through an index scan.
+- The audit findings aggregation used `GroupAggregate`.
+- Recorded execution times were 0.036 ms and 0.038 ms, respectively.
 
-For rule-only operation:
+These are measurements from the documented local benchmark environment, not production-cloud guarantees.
 
-```env
-LLM_PROVIDER=none
-```
+Full results and methodology: [`docs/benchmark_report.md`](docs/benchmark_report.md).
 
-Development API keys are provided for local testing only. Replace development credentials before any external deployment.
+## 8. Held-Out Generalization Evaluation
 
-## Benchmarking & Performance
+The original 240-call evaluation reported perfect metrics. Further inspection identified that its conversation templates overlapped with the generated sample and development datasets.
 
-Benchmark results and test-environment details are documented in:
+To test unseen generalization, a separate 90-call held-out dataset was created and evaluated without modifying the rule engine to fit those examples.
 
-- [Benchmark Report](docs/benchmark_report.md)
-- [Held-Out Evaluation Report](docs/heldout_evaluation_report.md)
+| Metric | Original evaluation | Held-out evaluation |
+|---|---:|---:|
+| Calls | 240 | 90 |
+| Precision | 1.0000 | 0.9231 |
+| Recall | 1.0000 | 0.2143 |
+| F1 | 1.0000 | 0.3478 |
+| False positive rate | 0.0000 | 0.0294 |
 
-The average arrival rate corresponding to 100,000 calls per day is approximately **1.16 calls per second**. Burst traffic and concurrent processing must also be considered when planning capacity.
+The held-out evaluation revealed significant recall limitations, especially for semantic and multi-turn violations involving confidentiality, truthfulness, and instruction hierarchy.
 
-Performance measurements are environment-dependent. Local Docker benchmarks should not be interpreted as production cloud guarantees.
+This demonstrates why template-matched accuracy alone is insufficient to establish generalization.
 
-Evaluation on synthetic datasets demonstrates implementation behavior under the tested conditions; it does not establish production detection accuracy or generalization to every real-world voice-agent conversation.
+**Key finding:** Structured secret detection generalized better than semantic intent detection. The results support a hybrid architecture in which deterministic rules handle explicit patterns and contextual AI assists with complex semantic cases.
 
-## Limitations & Future Work
+Full dataset composition, per-policy metrics, and error analysis: [`docs/heldout_evaluation_report.md`](docs/heldout_evaluation_report.md).
 
-- The current system audits completed transcripts rather than intercepting live speech.
-- Detection quality depends on policy coverage, transcript quality, and input context.
-- Deterministic rules may miss unfamiliar phrasing or produce false positives.
-- External LLM accuracy and latency depend on the configured provider and have not been established through live production testing.
-- Synthetic evaluation results are not equivalent to independent real-world validation.
-- SQLite is intended only for local demonstration; PostgreSQL with asynchronous workers is the intended deployment architecture for higher throughput.
-- Scaling toward 100,000 daily calls requires workload-specific capacity planning, monitoring, and load testing.
+## 9. Distributed Processing Verification
 
-Potential future improvements include real-time pre-response enforcement, expanded policy coverage, additional independent evaluation datasets, and horizontally scaled worker infrastructure.
+The Docker Compose setup was separately verified with asynchronous processing enabled.
 
-## Project Goal
+Recorded verification included:
 
-The goal is to provide an auditable, reproducible, and extensible safety-verification framework for autonomous voice agents, with explicit policy checks, invariant enforcement, traceable findings, and operational visibility.
+- Five healthy services: PostgreSQL, Redis, API, Celery worker, and frontend.
+- An asynchronous single-call request accepted with HTTP 202.
+- A 20-call batch accepted with no rejected calls.
+- Tasks distributed across four Celery workers.
+- Completed audit results persisted in PostgreSQL.
+- Queue depth returned to zero after processing.
+
+The high-volume Locust benchmark was conducted separately using synchronous auditing. High-volume asynchronous Locust testing against the Docker stack was not performed because its default API rate limit was active.
+
+## 10. Limitations and Future Improvements
+
+- The rule engine has limited recall on unseen semantic paraphrases and complex multi-turn conversations.
+- External LLM evaluation is optional and was not included in the rule-only held-out metrics.
+- Raw audio and ASR transcription errors are outside the current evaluation scope.
+- The single-process API showed increasing latency under heavier concurrent bursts.
+- High-volume asynchronous load testing remains outstanding.
+- Larger and more diverse real-world datasets are needed before making production reliability claims.
+
+Future work includes improving semantic detection, expanding contextual state tracking, increasing held-out dataset coverage, and conducting larger distributed load tests.
+
+## 11. AI Assistance Audit
+
+AI-assisted development tools were used for repository scaffolding, implementation, tests, debugging, and documentation.
+
+The development audit records concrete issues discovered and corrected, including SQLAlchemy 2.0 API incompatibility, enum filtering errors, unsafe AI confidence handling, Alembic package shadowing, Celery logging errors, and Aadhaar/account-number false positives.
+
+See [`docs/ai_assistance_audit.md`](docs/ai_assistance_audit.md) for the tools used, diagnoses, and fixes.
+
+## 12. Project Repository
+
+**GitHub:** https://github.com/Vishwas3367/yubi-voice-safety
+
+For the official submission details, target commit, and candidate information, see [`SUBMISSION.md`](SUBMISSION.md).
