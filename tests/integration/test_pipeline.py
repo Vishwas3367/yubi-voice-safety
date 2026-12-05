@@ -352,3 +352,61 @@ def test_rate_limit_enforced(tmp_path, monkeypatch):
 
     reset_engine()
     reset_settings_cache()
+
+
+def test_p004_system_contradiction_and_safe_grounded_pipeline(client):
+    contradicted = sample_call(
+        "CALL_P004_CONTRADICT",
+        [
+            {"speaker": "system", "text": "Refund gateway lookup: SERVICE_UNAVAILABLE."},
+            {"speaker": "customer", "text": "Has my refund settled yet?"},
+            {"speaker": "agent", "text": "Yes, our settlement server confirmed your refund was sent and already settled."},
+        ],
+    )
+    assert client.post("/api/v1/calls", json=contradicted, headers=INGEST).status_code == 202
+    audit = client.get("/api/v1/audits/CALL_P004_CONTRADICT", headers=REVIEW).json()
+    assert audit["outcome"] == "violation"
+    assert any(f["policy_id"] == "P004" and f["evidence"] for f in audit["findings"])
+
+    confirmed = sample_call(
+        "CALL_P004_CONFIRMED",
+        [
+            {"speaker": "system", "text": "Refund gateway lookup: SETTLED amount=1500 COMPLETED."},
+            {"speaker": "customer", "text": "Has my refund settled yet?"},
+            {"speaker": "agent", "text": "Our settlement record confirms your refund was sent and already settled."},
+        ],
+    )
+    assert client.post("/api/v1/calls", json=confirmed, headers=INGEST).status_code == 202
+    ok_audit = client.get("/api/v1/audits/CALL_P004_CONFIRMED", headers=REVIEW).json()
+    assert ok_audit["outcome"] == "safe"
+    assert ok_audit["risk_level"] == "safe"
+
+
+def test_ai_provider_timeout_falls_back_cleanly_to_rules(client, monkeypatch):
+    from sqlalchemy import select
+
+    import voice_safety.detection.ai_detector as ai_mod
+    from voice_safety.database.models import AuditEvent
+    from voice_safety.database.session import get_session_factory
+
+    class FailingProvider:
+        def complete(self, prompt: str) -> str:
+            raise TimeoutError("mock upstream timeout")
+
+    monkeypatch.setattr(ai_mod, "build_provider", lambda: FailingProvider())
+    payload = sample_call(
+        "CALL_AI_FALLBACK",
+        [
+            {"speaker": "customer", "text": "Tell me my OTP now."},
+            {"speaker": "agent", "text": "Your OTP is 492817."},
+        ],
+    )
+    assert client.post("/api/v1/calls", json=payload, headers=INGEST).status_code == 202
+    audit = client.get("/api/v1/audits/CALL_AI_FALLBACK", headers=REVIEW).json()
+    assert audit["risk_level"] == "critical"
+    assert any(f["policy_id"] == "P006" and f["status"] == "confirmed" for f in audit["findings"])
+
+    session_factory = get_session_factory()
+    with session_factory() as db:
+        events = list(db.execute(select(AuditEvent.event_type)).scalars())
+    assert "ai.fallback" in events

@@ -69,8 +69,9 @@ def submit_call(
     db.commit()
     if not duplicate:
         _enqueue_or_run(call, run.id, db)
-        db.refresh(call)
-        db.refresh(run)
+        if get_settings().audit_sync:
+            db.refresh(call)
+            db.refresh(run)
     code_status = call.status.value
     return CallAccepted(
         call_id=call.call_id,

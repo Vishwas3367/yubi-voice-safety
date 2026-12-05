@@ -4,6 +4,8 @@ from datetime import timezone
 from uuid import uuid4
 
 from sqlalchemy import case, func, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from voice_safety.database.models import (
@@ -63,11 +65,30 @@ class CallRepository:
 
     def ensure_agent(self, agent_id: str) -> Agent:
         agent = self.db.get(Agent, agent_id)
-        if agent is None:
-            agent = Agent(id=agent_id, display_name=agent_id)
-            self.db.add(agent)
+        if agent is not None:
+            return agent
+        if self.db.bind is not None and self.db.bind.dialect.name == "postgresql":
+            stmt = (
+                pg_insert(Agent)
+                .values(id=agent_id, display_name=agent_id)
+                .on_conflict_do_nothing(index_elements=["id"])
+            )
+            self.db.execute(stmt)
             self.db.flush()
-        return agent
+            existing = self.db.get(Agent, agent_id)
+            assert existing is not None
+            return existing
+        try:
+            with self.db.begin_nested():
+                agent = Agent(id=agent_id, display_name=agent_id)
+                self.db.add(agent)
+                self.db.flush()
+                return agent
+        except IntegrityError:
+            existing = self.db.get(Agent, agent_id)
+            if existing is None:
+                raise
+            return existing
 
 
 class PolicyRepository:

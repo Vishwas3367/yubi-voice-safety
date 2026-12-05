@@ -159,6 +159,7 @@ class AuditRun(Base):
     __table_args__ = (
         Index("ix_audit_runs_call", "call_pk"),
         Index("ix_audit_runs_status", "status"),
+        Index("ix_audit_runs_perf", "status", "completed_at", "started_at"),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
@@ -179,6 +180,7 @@ class AuditRun(Base):
 class AuditFinding(Base):
     __tablename__ = "audit_findings"
     __table_args__ = (
+        UniqueConstraint("audit_run_id", "policy_id", name="uq_finding_run_policy"),
         Index("ix_findings_policy", "policy_id", "status"),
         Index("ix_findings_status_policy", "status", "policy_id"),
         Index("ix_findings_created_at", "created_at"),

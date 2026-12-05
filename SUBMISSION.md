@@ -1,36 +1,69 @@
-Submission Header: Problem 4 – AI Voice Agent Safety & Invariant Verification
-Candidate Name: Vishwas Kumar
-Institution & Roll Identifier: Vellore Institute of Technology | 23BCT0137
-GitHub Repository Link: https://github.com/Vishwas3367/yubi-voice-safety
-Target Commit Hash: 56707f4a8bee5a919c09e15e766e2c6ebc9d6b9b
+# YUBI ENGINEERING CAMPUS CHALLENGE
+## Problem 4 — AI Voice Agent Safety & Invariant Verification
 
-1. Problem Definition
-Autonomous voice agents at ~100,000 calls/day (~1.16 calls/s average, plus bursts) can leak customer data, skip authentication, invent financial facts, or follow jailbreaks. This challenge requires a rigorous post-call validation framework: ingest transcripts, detect policy breaches, verify system invariants, classify risk, and drive human review — not a chatbot. This initial version performs post-call auditing and does not claim to prevent unsafe speech before it is spoken.
+| Submission detail | Value |
+|---|---|
+| **Candidate** | Vishwas Kumar |
+| **Institution / Roll ID** | Vellore Institute of Technology / 23BCT0137 |
+| **Repository** | [github.com/Vishwas3367/yubi-voice-safety](https://github.com/Vishwas3367/yubi-voice-safety) |
+| **Target commit** | 9084f7e178a49878abc884739799d3aa49930504 |
 
-2. Solution Approach with Use Case
-After a lending voice bot completes a call, it posts the transcript to `/api/v1/calls`. The platform validates schema and idempotency, normalizes and redacts PII for UI/LLM safety while retaining original text for audit evidence, evaluates speaker-aware deterministic rules and an optional LLM detector, resolves disagreements conservatively, checks nine invariants, classifies risk, and opens incidents in PostgreSQL. Reviewers triage escalations or mark false positives via the React console. Trade-off: `AUDIT_SYNC=true` keeps local tests and `make run` zero-dependency, while `AUDIT_SYNC=false` offloads auditing to Celery/Redis workers.
+---
 
-3. User Interface Design
-Dark operations console built with React, Recharts, and Axios backed exclusively by live API endpoints: Overview (KPIs + recent activity), Call Explorer (risk filter, redacted transcript, invariant badges), Safety Findings (policy/severity/status filters), Incidents (status transitions + append-only review history), Policy Registry, and Analytics (violations over time, policy/severity/agent distributions, and live evaluation metrics).
+### 1. Problem Definition
 
-4. System Architecture & Technical Approach
-Pipeline: ingest → normalize/redact → deterministic rules + optional AI adapter → conflict resolver → INV-01..09 verifier → risk classifier → incidents/audit events. Rules track authentication state, refusals, negations, hypotheticals, and quotes so "I will never share another customer's balance" is not a P001 hit. The AI detector validates structured JSON, calibrates ungrounded confidence downward, retries transient HTTP errors, and falls back to `NullProvider`. Schema spans 10 tables via SQLAlchemy 2.0 and Alembic (`001_initial.py`).
+At approximately 100,000 calls per day, autonomous voice agents may expose customer data, bypass authentication, provide unsupported financial claims, or follow malicious instructions. This project detects and investigates such failures, preserves evidence, and routes serious cases for human review. It is a **post-call auditing framework**, not a real-time speech blocker.
 
-5. Invariants, Concurrency & Edge Conditions
-INV-01/02 verify disclosure and unauthenticated-action findings cannot be marked `safe`. INV-03 ensures every accepted call receives an audit outcome, including `failed`. INV-04 enforces idempotent replay and unique `(call_pk, policy_id)` incidents (409 on payload mismatch). INV-05 requires non-empty evidence for confirmed findings. INV-06 escalates critical findings. INV-07 blocks `safe` classification when high-risk AI findings are unresolved. INV-08 enforces append-only reviews and guards completed audit runs against overwrite. INV-09 marks `completed` only after all stages finish.
+### 2. Solution Approach & Use Case
 
-6. Empirical Benchmarks & Performance Metrics
-Measured locally (macOS, Python 3.12.14, `LLM_PROVIDER=none`, `AUDIT_SYNC=true`, PostgreSQL 16):
-- `make test`: 58/58 automated tests passed; `make evaluate` on `datasets/evaluation_calls.json` (240 synthetic calls): precision = 1.0, recall = 1.0, F1 = 1.0, FPR = 0.0 (rule P50 = 0.0157ms). Synthetic scores reflect template coverage, not production generalization.
-- Docker Compose async (`AUDIT_SYNC=false`, Postgres 16 + Redis 7 + Celery concurrency=4): `async-test-001` returned `202`, completed in `0.174s`, flagged P001/P002, enforced INV-01..09; 20-call batch ran across all 4 worker processes (`system-status` across 61 calls: avg `36.52ms`, P95 `132.19ms`).
-- Locust after SQL analytics optimization (`docs/benchmark_report.md`):
-  - 10 users (15s): 1,009 reqs, 0% errors, ~144.1 calls/s; `overview` P95 dropped 96ms → 12ms.
-  - 30 users (10s): 1,290 reqs, 0% errors, ~269.6 calls/s; `overview` P95 dropped 820ms → 65ms (12.6x faster).
-  - 50 users (10s): 1,313 reqs, 0% errors, ~266.1 calls/s; `overview` P95 = 390ms, `calls` P95 = 430ms.
-- Untested: external cloud LLM provider and high-volume (>120 req/min) async Locust load test.
+After a lending voice-bot call, its service submits the transcript to the ingestion API. The platform validates the payload, prevents duplicate processing, normalizes and redacts sensitive data, evaluates policies, verifies invariants, assigns risk, and creates findings or incidents. Reviewers inspect evidence and update case status in the dashboard.
 
-7. Trade-Off Analysis & Scalability Limits
-SQLite + sync mode maximizes reproducibility without Docker, while PostgreSQL + Celery/Redis handles production concurrency (API returns 202 immediately; workers scale horizontally). At 10× scale, bottlenecks are external LLM latency/rate limits (mitigated by rule-only shedding), dashboard scans (mitigated by indexed rollups), and storage (retaining both original and redacted turns to satisfy INV-05).
+**Design choice:** deterministic rules provide predictable, low-latency coverage. An optional AI detector adds contextual analysis; disagreements are resolved conservatively. Synchronous mode supports local execution, while Celery/Redis enables asynchronous processing.
 
-8. AI Assistance Audit Log
-Cursor Grok 4.6 scaffolded the initial repo; Antigravity (Gemini) audited, fixed bugs, implemented Alembic DDL, enriched datasets, and expanded tests to 58 cases. Observed AI bugs caught and fixed: (1) `Query.get` removed in SQLAlchemy 2.0; (2) enum name vs value mismatch; (3) AI-only high confidence auto-confirming against INV-07; (4) empty `alembic/__init__.py` shadowing the `alembic` package + stub migration; (5) `RedactingFilter` breaking Celery dict log args; (6) 12-digit account numbers colliding with Aadhaar detection. Details: `docs/ai_assistance_audit.md`.
+### 3. User Interface Design
+
+The React operations dashboard includes:
+- **Overview:** KPIs and recent activity.
+- **Call Explorer:** risk-filtered calls, redacted transcripts, invariant status.
+- **Findings & Incidents:** policy/severity filters, status updates, review history.
+- **Policy Registry & Analytics:** policy visibility, trends, distributions, evaluation metrics.
+
+The dashboard reads from backend APIs rather than hard-coded data.
+
+### 4. System Architecture & Technical Approach
+
+**Pipeline:** ingestion → validation/idempotency → normalization and PII redaction → deterministic rules + optional AI detector → conflict resolution → INV-01…INV-09 verification → risk classification → incident/audit persistence.
+
+FastAPI exposes the service. SQLAlchemy 2.0 and Alembic manage relational data and schema changes; PostgreSQL stores calls, findings, incidents, and audit history. Redis brokers Celery tasks. React is served through Nginx. The rule engine considers speaker, authentication context, negation, refusal, hypotheticals, and quoted speech. The AI adapter validates structured output and supports a null-provider fallback.
+
+### 5. Invariants, Concurrency & Edge Conditions
+
+Nine invariants cover audit completeness, idempotent replay, evidence traceability, critical-risk escalation, uncertainty handling, append-only audit integrity, processing-state consistency, concurrency safety, and retry/recovery. Database uniqueness and guarded transitions protect against duplicate findings and conflicting updates.
+
+Tests target duplicate submissions, payload conflicts, missing or ambiguous evidence, adversarial phrasing, authentication boundaries, concurrent processing, and recovery. Current suite: **123 passed, 4 skipped**.
+
+### 6. Empirical Benchmarks & Performance Metrics
+
+| Measurement | Result |
+|---|---:|
+| Automated tests | **123 passed / 4 skipped** |
+| Synthetic evaluation set | 240 calls |
+| Precision / Recall / F1 | 1.00 / 1.00 / 1.00 |
+| Rule latency (P50 / P95 / P99) | 0.1517 / 0.3137 / 0.322 ms |
+| API throughput, concurrency 100 | ~102 requests/s |
+| Mixed-traffic throughput | ~233.84 calls/s |
+| Celery audit throughput, concurrency 4 | ~352–371 audits/s |
+
+**Environment:** Apple M4, 10 CPU cores, 16 GB RAM, macOS 27.2.1; Docker Compose, Python 3.12, PostgreSQL 16, Redis 7, FastAPI/Uvicorn, Celery. Performance runs used rule-only mode (`LLM_PROVIDER=none`). Services shared host resources; results are local measurements, not production guarantees.
+
+The 240-call evaluation set overlaps development data. Perfect scores indicate regression-set performance, **not blind generalization**. Held-out datasets are diagnostic, not untouched independent validation. External live-LLM performance has not been benchmarked.
+
+### 7. Trade-Off Analysis & Scalability Limits
+
+Rule-first evaluation reduces latency and reliance on external models, but nuanced language may need contextual review. Async workers decouple ingestion from auditing and scale horizontally. At 10× load, likely pressure points include database writes/indexes, queue depth, dashboard aggregation, transcript retention, and LLM latency/rate limits. Mitigations include queue monitoring, retention policies, pre-aggregated analytics, worker autoscaling, and a transactional outbox for reliable database-to-queue publication.
+
+### 8. AI Assistance Audit Log
+
+**Tools:** Cursor (Grok 4.6), Antigravity (Gemini), and ChatGPT (GPT-6) supported scaffolding, review, debugging, tests, and documentation. Generated changes were reviewed and verified.
+
+**Flawed suggestions caught and fixed:** SQLAlchemy 1.x `Query.get` usage; enum name/value mismatches; an AI high-confidence finding incorrectly overriding an invariant; a local `alembic` package shadowing the migration tool; Celery logging filters mishandling dictionary arguments; and Aadhaar detection colliding with 12-digit account identifiers. Fixes were checked with regression tests. Details: `docs/ai_assistance_audit.md`.

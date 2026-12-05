@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from voice_safety.api.auth import Role, require_roles
 from voice_safety.api.dependencies import db_session
 from voice_safety.api.schemas import IncidentUpdate
-from voice_safety.database.models import Call, IncidentStatus, Policy, ReviewDecision
+from voice_safety.database.models import Call, Incident, IncidentStatus, Policy, ReviewDecision
 from voice_safety.database.repositories import IncidentRepository, append_event
 
 router = APIRouter(prefix="/api/v1", tags=["incidents"])
@@ -97,7 +97,10 @@ def update_incident(
     db: Session = Depends(db_session),
     role: Role = Depends(require_roles(Role.REVIEWER, Role.ADMIN)),
 ) -> dict:
-    incident = IncidentRepository(db).get(incident_id)
+    stmt = select(Incident).where(Incident.id == incident_id)
+    if db.bind is not None and db.bind.dialect.name == "postgresql":
+        stmt = stmt.with_for_update()
+    incident = db.execute(stmt).scalar_one_or_none()
     if incident is None:
         raise HTTPException(status_code=404, detail="incident not found")
     try:

@@ -48,6 +48,12 @@ class ConflictResolver:
                 continue
 
             if rule_f and not ai_f:
+                if rule_f.extra.get("needs_contextual_review"):
+                    rule_f.status = FindingStatus.UNRESOLVED
+                    unresolved_high = True
+                    notes.append(f"{policy_id}: ambiguous deterministic candidate — flagged unresolved for review")
+                    merged.append(rule_f)
+                    continue
                 rule_f.status = FindingStatus.CONFIRMED
                 notes.append(f"{policy_id}: rule-only confirmation (explicit evidence)")
                 merged.append(rule_f)

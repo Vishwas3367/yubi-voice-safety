@@ -21,9 +21,18 @@ def get_engine():
         settings = get_settings()
         url = settings.database_url
         connect_args = {}
+        engine_kwargs: dict = {"pool_pre_ping": True}
         if url.startswith("sqlite"):
             connect_args["check_same_thread"] = False
-        _engine = create_engine(url, pool_pre_ping=True, connect_args=connect_args)
+        else:
+            # Keep pool capacity above AnyIO threadpool tokens (32) to prevent dependency-teardown deadlocks.
+            engine_kwargs.update(
+                pool_size=15,
+                max_overflow=25,
+                pool_timeout=10,
+                pool_recycle=1800,
+            )
+        _engine = create_engine(url, connect_args=connect_args, **engine_kwargs)
     return _engine
 
 

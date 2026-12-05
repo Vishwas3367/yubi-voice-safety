@@ -1,4 +1,4 @@
-.PHONY: run test seed evaluate lock lint frontend-install frontend-build demo
+.PHONY: run test seed evaluate evaluate-heldout evaluate-heldout-v2 lock lint frontend-install frontend-build demo
 
 COMPOSE ?= docker compose
 
@@ -35,6 +35,12 @@ seed:
 
 evaluate:
 	$(PY_RUN) voice_safety.cli evaluate
+
+evaluate-heldout:
+	$(PY_RUN) voice_safety.cli evaluate-heldout
+
+evaluate-heldout-v2:
+	$(PY_RUN) voice_safety.cli evaluate-heldout-v2
 
 lock:
 	uv lock

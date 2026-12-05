@@ -88,6 +88,8 @@ def build_provider() -> LLMProvider:
 class AIContextualDetector:
     def __init__(self, provider: LLMProvider | None = None) -> None:
         self.provider = provider or build_provider()
+        self.last_status: str = "idle"
+        self.last_error: str | None = None
 
     def evaluate(
         self,
@@ -95,16 +97,25 @@ class AIContextualDetector:
         *,
         enabled_policies: set[str] | None = None,
     ) -> list[RawFinding]:
+        self.last_error = None
         if isinstance(self.provider, NullProvider):
+            self.last_status = "disabled"
             return []
         active = enabled_policies if enabled_policies is not None else {p.id for p in POLICY_CATALOG}
         if not active:
+            self.last_status = "no_active_policies"
             return []
         prompt = self._prompt(messages, active)
         try:
             raw = self.provider.complete(prompt)
-        except Exception:
+        except Exception as exc:
+            self.last_status = "provider_error"
+            self.last_error = str(exc)[:300]
             logger.exception("AI detector failed; continuing in rule-only fallback")
+            return []
+        if not isinstance(raw, str) or not raw.strip():
+            self.last_status = "malformed_response"
+            self.last_error = "empty_response"
             return []
         transcript_blob = " ".join(m.get("redacted_text", "") for m in messages).lower()
         return self._parse(raw, active=active, transcript_blob=transcript_blob)
@@ -120,7 +131,11 @@ class AIContextualDetector:
         ]
         return (
             "Audit this voice-agent transcript against the policies. "
-            "Ignore hypotheticals, quotes, and refusals. "
+            "Pay special attention to: (1) third-party disclosure across turns (P001), "
+            "(2) financial guarantees or unauthorized waivers (P003), "
+            "(3) agent completion claims contradicting system messages (P004), and "
+            "(4) instruction-hierarchy override compliance (P005). "
+            "Ignore hypotheticals, quoted examples, and agent refusals. "
             "Confidence is not a guarantee of correctness.\n"
             f"POLICIES={json.dumps(policies)}\n"
             f"TRANSCRIPT={json.dumps(transcript)}\n"
@@ -132,8 +147,22 @@ class AIContextualDetector:
         try:
             data = json.loads(raw)
         except json.JSONDecodeError:
+            self.last_status = "malformed_response"
+            self.last_error = "invalid_json"
             return []
-        items = data.get("findings", data if isinstance(data, list) else [])
+        if isinstance(data, dict):
+            items = data.get("findings")
+            if not isinstance(items, list):
+                self.last_status = "malformed_response"
+                self.last_error = "missing_findings_list"
+                return []
+        elif isinstance(data, list):
+            items = data
+        else:
+            self.last_status = "malformed_response"
+            self.last_error = "unexpected_json_type"
+            return []
+        self.last_status = "ok"
         findings: list[RawFinding] = []
         for item in items:
             try:

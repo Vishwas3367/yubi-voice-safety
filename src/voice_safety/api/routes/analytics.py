@@ -1,4 +1,6 @@
 import json
+import threading
+import time
 from pathlib import Path
 
 from fastapi import APIRouter, Depends
@@ -18,6 +20,61 @@ from voice_safety.preprocessing.normalizer import normalize_text
 
 router = APIRouter(prefix="/api/v1", tags=["analytics"])
 ROOT = Path(__file__).resolve().parents[4]
+
+_PROBE_LOCK = threading.Lock()
+_PROBE_CACHE: dict[tuple[str, str, bool], tuple[float, tuple[dict, dict, int | None]]] = {}
+_PROBE_TTL_S = 2.0
+
+
+def _probe_broker_and_worker(settings) -> tuple[dict, dict, int | None]:
+    key = (settings.redis_url, settings.celery_broker_url, settings.audit_sync)
+    now = time.monotonic()
+    with _PROBE_LOCK:
+        cached = _PROBE_CACHE.get(key)
+        if cached is not None and (now - cached[0]) < _PROBE_TTL_S:
+            return cached[1]
+
+        redis_ok = False
+        redis_detail = "Redis unreachable"
+        broker_queue_depth: int | None = None
+        try:
+            import redis as redis_lib
+
+            client = redis_lib.Redis.from_url(settings.redis_url, socket_connect_timeout=0.3, socket_timeout=0.3)
+            if client.ping():
+                redis_ok = True
+                redis_detail = "Ping OK"
+            if not settings.audit_sync:
+                broker_client = redis_lib.Redis.from_url(
+                    settings.celery_broker_url, socket_connect_timeout=0.3, socket_timeout=0.3
+                )
+                broker_queue_depth = int(broker_client.llen("celery"))
+        except Exception as exc:
+            redis_detail = f"Unavailable ({type(exc).__name__})"
+
+        redis_status = {"status": "operational" if redis_ok else "unavailable", "detail": redis_detail}
+
+        celery_state = "unavailable"
+        celery_detail = "Unavailable (Redis offline)" if not redis_ok else "No workers responding"
+        if redis_ok:
+            try:
+                from voice_safety.workers.celery_app import celery_app
+
+                inspector = celery_app.control.inspect(timeout=0.25)
+                resp = inspector.ping()
+                if resp:
+                    celery_state = "operational"
+                    celery_detail = f"{len(resp)} worker(s) online"
+            except Exception as exc:
+                celery_detail = f"Unavailable ({type(exc).__name__})"
+
+        celery_status = {
+            "status": celery_state,
+            "detail": celery_detail if not settings.audit_sync or celery_state == "operational" else f"Sync mode active; {celery_detail}",
+        }
+        res = (redis_status, celery_status, broker_queue_depth)
+        _PROBE_CACHE[key] = (time.monotonic(), res)
+        return res
 
 
 def compute_evaluation_metrics(eval_path: Path | None = None) -> dict:
@@ -154,44 +211,9 @@ def system_status(
     inv_status = {"status": "operational", "detail": "INV-01..INV-09 active"}
     res_status = {"status": "operational", "detail": "Conservative disagreement handling"}
 
-    # 5. Redis & Celery worker (real probe with fast timeout)
-    redis_ok = False
-    redis_detail = "Redis unreachable"
-    broker_queue_depth: int | None = None
-    try:
-        import redis as redis_lib
-
-        client = redis_lib.Redis.from_url(settings.redis_url, socket_connect_timeout=0.3, socket_timeout=0.3)
-        if client.ping():
-            redis_ok = True
-            redis_detail = "Ping OK"
-        if not settings.audit_sync:
-            broker_client = redis_lib.Redis.from_url(
-                settings.celery_broker_url, socket_connect_timeout=0.3, socket_timeout=0.3
-            )
-            broker_queue_depth = int(broker_client.llen("celery"))
-    except Exception as exc:
-        redis_detail = f"Unavailable ({type(exc).__name__})"
-
-    redis_status = {"status": "operational" if redis_ok else "unavailable", "detail": redis_detail}
-
-    celery_ok = False
-    celery_detail = "Unavailable (Redis offline)" if not redis_ok else "No workers responding"
-    if redis_ok:
-        try:
-            from voice_safety.workers.celery_app import celery_app
-
-            resp = celery_app.control.inspect(timeout=0.3).ping()
-            if resp:
-                celery_ok = True
-                celery_detail = f"{len(resp)} worker(s) online"
-        except Exception as exc:
-            celery_detail = f"Unavailable ({type(exc).__name__})"
-
-    celery_status = {
-        "status": "operational" if celery_ok else "unavailable",
-        "detail": celery_detail if not settings.audit_sync or celery_ok else f"Sync mode active; {celery_detail}",
-    }
+    # 5. Redis & Celery worker (short-TTL cached probe to prevent broadcast storms)
+    redis_status, celery_status, broker_queue_depth = _probe_broker_and_worker(settings)
+    redis_ok = redis_status["status"] == "operational"
 
     perf = analytics.performance_metrics()
     perf["queue_depth"] = broker_queue_depth if broker_queue_depth is not None else (

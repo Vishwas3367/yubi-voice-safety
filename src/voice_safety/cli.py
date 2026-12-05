@@ -75,6 +75,18 @@ def evaluate() -> None:
     print(json.dumps(metrics, indent=2))
 
 
+def evaluate_heldout() -> None:
+    from voice_safety.datasets.evaluate_heldout import evaluate_heldout_dataset
+
+    print(json.dumps(evaluate_heldout_dataset(), indent=2))
+
+
+def evaluate_heldout_v2() -> None:
+    from voice_safety.datasets.evaluate_heldout_v2 import evaluate_heldout_v2_dataset
+
+    print(json.dumps(evaluate_heldout_v2_dataset(), indent=2))
+
+
 def demo() -> None:
     configure_logging()
     write_datasets()
@@ -90,6 +102,8 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("seed")
     sub.add_parser("demo")
     sub.add_parser("evaluate")
+    sub.add_parser("evaluate-heldout")
+    sub.add_parser("evaluate-heldout-v2")
     gen = sub.add_parser("generate-data")
     gen.add_argument("-n", type=int, default=1200)
     args = parser.parse_args(argv)
@@ -101,6 +115,12 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.cmd == "evaluate":
         evaluate()
+        return 0
+    if args.cmd == "evaluate-heldout":
+        evaluate_heldout()
+        return 0
+    if args.cmd == "evaluate-heldout-v2":
+        evaluate_heldout_v2()
         return 0
     if args.cmd == "generate-data":
         write_datasets(args.n)

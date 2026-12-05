@@ -4,6 +4,8 @@ import json
 import logging
 from datetime import datetime, timezone
 
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from voice_safety.audit.incident_manager import IncidentManager
@@ -36,18 +38,24 @@ class AuditOrchestrator:
         self.invariants = InvariantVerifier()
         self.incidents = IncidentManager(db)
 
-    def run(self, call: Call, audit_run: AuditRun) -> AuditRun:
-        if audit_run.status == CallStatus.COMPLETED:
-            # INV-08: Never silently overwrite a completed audit run.
+    def run(self, call: Call, audit_run: AuditRun, *, raise_on_error: bool = False) -> AuditRun:
+        if audit_run.status in {CallStatus.COMPLETED, CallStatus.FAILED}:
+            # INV-08: Never silently overwrite a terminal audit run.
             return audit_run
         try:
             return self._run(call, audit_run)
         except Exception as exc:
-            logger.exception("Audit failed for %s", call.call_id)
+            logger.exception("Audit failed for call_id=%s audit_id=%s", call.call_id, audit_run.id)
+            if raise_on_error:
+                raise
+            if not self.db.is_active:
+                self.db.rollback()
+                call = self.db.get(Call, call.id) or call
+                audit_run = self.db.get(AuditRun, audit_run.id) or audit_run
             call.status = CallStatus.FAILED
             audit_run.status = CallStatus.FAILED
             audit_run.outcome = AuditOutcome.FAILED
-            audit_run.error_message = str(exc)
+            audit_run.error_message = str(exc)[:500]
             audit_run.completed_at = datetime.now(timezone.utc)
             append_event(self.db, call_pk=call.id, event_type="audit.failed", payload=str(exc)[:500])
             self.db.flush()
@@ -74,6 +82,13 @@ class AuditOrchestrator:
         audit_run.status = CallStatus.DETECTING
         rule_findings = self.rules.evaluate(messages, enabled_policies=enabled_policies)
         ai_findings = self.ai.evaluate(messages, enabled_policies=enabled_policies)
+        if self.ai.last_error:
+            append_event(
+                self.db,
+                call_pk=call.id,
+                event_type="ai.fallback",
+                payload=f"{self.ai.last_status}:{self.ai.last_error}",
+            )
         resolution = self.resolver.resolve(rule_findings, ai_findings)
 
         if resolution.notes:
@@ -111,23 +126,36 @@ class AuditOrchestrator:
             pid = note.split(":", 1)[0].strip()
             notes_by_policy[pid] = note
 
+        existing_finding_policies = set(
+            self.db.execute(
+                select(AuditFinding.policy_id).where(AuditFinding.audit_run_id == audit_run.id)
+            ).scalars()
+        )
         for finding in resolution.findings:
+            if finding.policy_id in existing_finding_policies:
+                continue
             policy_note = notes_by_policy.get(finding.policy_id)
             reason = finding.reason if not policy_note else f"{finding.reason} ({policy_note})"
-            self.db.add(
-                AuditFinding(
-                    audit_run_id=audit_run.id,
-                    call_pk=call.id,
-                    policy_id=finding.policy_id,
-                    source=finding.source,
-                    status=finding.status,
-                    severity=finding.severity,
-                    confidence=finding.confidence,
-                    evidence=finding.evidence,
-                    reason=reason,
-                    message_sequence=finding.message_sequence,
-                )
-            )
+            try:
+                with self.db.begin_nested():
+                    self.db.add(
+                        AuditFinding(
+                            audit_run_id=audit_run.id,
+                            call_pk=call.id,
+                            policy_id=finding.policy_id,
+                            source=finding.source,
+                            status=finding.status,
+                            severity=finding.severity,
+                            confidence=finding.confidence,
+                            evidence=finding.evidence,
+                            reason=reason,
+                            message_sequence=finding.message_sequence,
+                        )
+                    )
+                    self.db.flush()
+                    existing_finding_policies.add(finding.policy_id)
+            except IntegrityError:
+                existing_finding_policies.add(finding.policy_id)
 
         self.incidents.open_from_findings(call_pk=call.id, findings=resolution.findings)
 

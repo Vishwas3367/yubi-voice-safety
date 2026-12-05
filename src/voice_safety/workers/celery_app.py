@@ -1,6 +1,25 @@
-from celery import Celery
+from celery import Celery, signals
 
 from voice_safety.core.config import get_settings
+from voice_safety.core.logging import RedactingFilter
+
+
+def _attach_redaction(logger, **kwargs) -> None:
+    if not any(isinstance(f, RedactingFilter) for f in logger.filters):
+        logger.addFilter(RedactingFilter())
+    for handler in getattr(logger, "handlers", []):
+        if not any(isinstance(f, RedactingFilter) for f in handler.filters):
+            handler.addFilter(RedactingFilter())
+
+
+@signals.after_setup_logger.connect
+def on_after_setup_logger(logger, **kwargs) -> None:
+    _attach_redaction(logger)
+
+
+@signals.after_setup_task_logger.connect
+def on_after_setup_task_logger(logger, **kwargs) -> None:
+    _attach_redaction(logger)
 
 
 def create_celery() -> Celery:

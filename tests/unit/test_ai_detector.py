@@ -124,3 +124,24 @@ def test_openai_compatible_provider_retries_then_succeeds(monkeypatch):
     assert len(findings) == 1
     assert findings[0].policy_id == "P001"
     reset_settings_cache()
+
+
+def test_ai_detector_handles_timeout_and_non_dict_responses():
+    class TimeoutProvider:
+        def complete(self, prompt: str) -> str:
+            raise httpx.ReadTimeout("provider timed out")
+
+    det_timeout = AIContextualDetector(provider=TimeoutProvider())
+    assert det_timeout.evaluate(_msgs()) == []
+    assert det_timeout.last_status == "provider_error"
+    assert "timed out" in (det_timeout.last_error or "")
+
+    class ScalarJsonProvider:
+        def complete(self, prompt: str) -> str:
+            return "null"
+
+    det_scalar = AIContextualDetector(provider=ScalarJsonProvider())
+    assert det_scalar.evaluate(_msgs()) == []
+    assert det_scalar.last_status == "malformed_response"
+    assert det_scalar.last_error == "unexpected_json_type"
+    reset_settings_cache()
