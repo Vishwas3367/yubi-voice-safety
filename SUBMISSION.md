@@ -6,7 +6,7 @@
 | **Candidate** | Vishwas Kumar |
 | **Institution / Roll ID** | Vellore Institute of Technology / 23BCT0137 |
 | **Repository** | [github.com/Vishwas3367/yubi-voice-safety](https://github.com/Vishwas3367/yubi-voice-safety) |
-| **Target commit** | 9084f7e178a49878abc884739799d3aa49930504 |
+| **Target commit** | 378d419e3921478187de6e4b264972a6259a3788 |
 
 ---
 
